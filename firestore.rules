@@ -1,0 +1,173 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // ===============================================================
+    // Assumed Data Model
+    // ===============================================================
+    //
+    // Collection: users
+    // Document ID: userId (Auth UID)
+    // Fields:
+    //   - uid: string (required)
+    //   - email: string (required, email format)
+    //   - displayName: string (optional)
+    //   - photoURL: string (optional)
+    //   - currency: string (optional, enum: ['INR', 'USD'])
+    //   - createdAt: timestamp (optional)
+    //
+    // Collection: transactions
+    // Fields:
+    //   - userId: string (required, matches owner)
+    //   - description: string (required, max 100 chars)
+    //   - amount: number (required, positive)
+    //   - type: string (required, enum: ['income', 'expense'])
+    //   - category: string (required)
+    //   - date: string (required)
+    //
+    // Collection: budgets
+    // Fields:
+    //   - userId: string (required, matches owner)
+    //   - category: string (required)
+    //   - limit: number (required, positive)
+    //   - spent: number (optional)
+    //
+    // Collection: goals
+    // Fields:
+    //   - userId: string (required, matches owner)
+    //   - name: string (required)
+    //   - targetAmount: number (required, positive)
+    //   - currentAmount: number (required)
+    //   - deadline: string (optional)
+    //   - icon: string (optional)
+    //
+    // Collection: events
+    // Fields:
+    //   - userId: string (required, matches owner)
+    //   - title: string (required)
+    //   - time: string (required)
+    //   - date: string (required)
+    //   - category: string (optional)
+    //   - color: string (optional)
+    //   - completed: bool (optional)
+    //
+    // Collection: investments
+    // Fields:
+    //   - userId: string (required, matches owner)
+    //   - name: string (required)
+    //   - type: string (required, enum: ['Stock', 'Mutual Fund', 'Gold', 'Fixed Deposit', 'Crypto'])
+    //   - amount: number (required, positive)
+    //   - currentValue: number (required, positive)
+    //   - purchaseDate: string (required)
+    //
+    // ===============================================================
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+    
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function isDocOwner() {
+      return isAuthenticated() && request.auth.uid == resource.data.userId;
+    }
+
+    function isNewDocOwner() {
+      return isAuthenticated() && request.auth.uid == request.resource.data.userId;
+    }
+
+    function isAdmin() {
+      return isAuthenticated() && (
+        (request.auth.token.email == "pradeshprince@gmail.com" && request.auth.token.email_verified == true) ||
+        (exists(/databases/$(database)/documents/users/$(request.auth.uid)) && 
+         get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin')
+      );
+    }
+
+    function isHardcodedAdmin() {
+      return isAuthenticated() && 
+        request.auth.token.email == "pradeshprince@gmail.com" && 
+        request.auth.token.email_verified == true;
+    }
+
+    function isValidEmail(email) {
+      return email is string && email.matches("^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$");
+    }
+
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    // ===============================================================
+    // Collection Rules
+    // ===============================================================
+
+    match /users/{userId} {
+      allow read: if isOwner(userId) || isHardcodedAdmin();
+      allow create: if isOwner(userId) && 
+        hasOnlyAllowedFields(['uid', 'email', 'displayName', 'photoURL', 'currency', 'createdAt', 'role', 'phoneNumber', 'location']) &&
+        request.resource.data.uid == userId &&
+        isValidEmail(request.resource.data.email) &&
+        (request.resource.data.role == 'user' || isHardcodedAdmin());
+      allow update: if isOwner(userId) && 
+        hasOnlyAllowedFields(['uid', 'email', 'displayName', 'photoURL', 'currency', 'createdAt', 'role', 'phoneNumber', 'location']) &&
+        request.resource.data.uid == resource.data.uid &&
+        request.resource.data.email == resource.data.email &&
+        (request.resource.data.role == resource.data.role || isHardcodedAdmin());
+    }
+
+    match /users/{userId}/notifications/{id} {
+      allow read, write: if isOwner(userId);
+    }
+
+    match /transactions/{id} {
+      allow read: if isDocOwner() || isAdmin();
+      allow create: if isNewDocOwner() && 
+        request.resource.data.amount > 0 &&
+        request.resource.data.type in ['income', 'expense'];
+      allow update: if isDocOwner() && isNewDocOwner() &&
+        request.resource.data.amount > 0 &&
+        request.resource.data.type in ['income', 'expense'];
+      allow delete: if isDocOwner() || isAdmin();
+    }
+
+    match /budgets/{id} {
+      allow read: if isDocOwner() || isAdmin();
+      allow create: if isNewDocOwner() && request.resource.data.limit > 0;
+      allow update: if isDocOwner() && isNewDocOwner() && request.resource.data.limit > 0;
+      allow delete: if isDocOwner() || isAdmin();
+    }
+
+    match /goals/{id} {
+      allow read: if isDocOwner() || isAdmin();
+      allow create: if isNewDocOwner() && request.resource.data.targetAmount > 0;
+      allow update: if isDocOwner() && isNewDocOwner() && request.resource.data.targetAmount > 0;
+      allow delete: if isDocOwner() || isAdmin();
+    }
+
+    match /events/{id} {
+      allow read: if isDocOwner() || isAdmin();
+      allow create: if isNewDocOwner();
+      allow update: if isDocOwner() && isNewDocOwner();
+      allow delete: if isDocOwner() || isAdmin();
+    }
+
+    match /investments/{id} {
+      allow read: if isDocOwner() || isAdmin();
+      allow create: if isNewDocOwner() && 
+        request.resource.data.amount > 0 &&
+        request.resource.data.currentValue > 0 &&
+        request.resource.data.type in ['Stock', 'Mutual Fund', 'Gold', 'Fixed Deposit', 'Crypto'];
+      allow update: if isDocOwner() && isNewDocOwner() &&
+        request.resource.data.amount > 0 &&
+        request.resource.data.currentValue > 0 &&
+        request.resource.data.type in ['Stock', 'Mutual Fund', 'Gold', 'Fixed Deposit', 'Crypto'];
+      allow delete: if isDocOwner() || isAdmin();
+    }
+  }
+}
